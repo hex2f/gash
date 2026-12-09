@@ -436,8 +436,8 @@ impl Handle {
             Handle::File(f) => (Stdio::from(f.try_clone()?), None),
             Handle::Append(f) => {
                 // Writes through this handle leave its position at the end (see `write_all`), so it
-                // needs moving only when another handle to the file has appended since. Programs
-                // started with it before may still be writing through it.
+                // needs moving only when another handle has appended to or truncated the file.
+                // Programs started with it before may still be writing through it.
                 sys::seek_end_if_behind(f.as_raw_handle() as sys::HANDLE);
                 (Stdio::from(f.try_clone()?), None)
             }
