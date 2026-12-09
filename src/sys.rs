@@ -182,18 +182,22 @@ fn file_position(h: HANDLE) -> Option<u64> {
 }
 
 /// Move `h`, a file handle that programs we started may be writing through, to the end of its
-/// file if it isn't there, that is if another handle to the file has appended since. Moving
-/// it there takes two calls (SetFilePointerEx reads the length, then sets the position), so a
-/// write through `h` in between would be undone; leaving the position alone when it is at the
-/// end keeps that to the case where it was behind anyway. The length is read first: writes
-/// through `h` only move the position forward, so they can't make it look behind.
+/// file if its position is behind or past the end, that is if another handle has appended to
+/// or truncated the file. The move takes two calls (SetFilePointerEx reads the length, then
+/// sets the position), and a write through `h` in between would be undone, so `h` is left
+/// alone when it is at the end. A write through `h` at the end moves its position and the
+/// length forward together, and reading the length before and after the position keeps such
+/// a write from making it look behind or past the end.
 pub fn seek_end_if_behind(h: HANDLE) {
-    let mut info = BY_HANDLE_FILE_INFORMATION::default();
-    if unsafe { GetFileInformationByHandle(h, &mut info) } == 0 {
-        return;
-    }
-    let len = ((info.nFileSizeHigh as u64) << 32) | info.nFileSizeLow as u64;
-    if file_position(h).is_some_and(|pos| pos < len) {
+    let len = || {
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        (unsafe { GetFileInformationByHandle(h, &mut info) } != 0)
+            .then(|| ((info.nFileSizeHigh as u64) << 32) | info.nFileSizeLow as u64)
+    };
+    let Some(before) = len() else { return };
+    let Some(pos) = file_position(h) else { return };
+    let Some(after) = len() else { return };
+    if pos < before || pos > after {
         unsafe { SetFilePointerEx(h, 0, std::ptr::null_mut(), FILE_END) };
     }
 }
@@ -277,7 +281,7 @@ fn is_append_only(h: HANDLE) -> bool {
 /// Move stdout or stderr to the end of its file if `make_append_only_stdio_writable`
 /// replaced it, as O_APPEND would before a write. Called before we write to it and before
 /// a child inherits it, while children started before may still be writing through it, so
-/// only when another handle has appended since (`seek_end_if_behind`).
+/// only when another handle has appended to or truncated the file since (`seek_end_if_behind`).
 pub fn seek_std_append(n: DWORD) {
     let flag = if n == STD_ERROR_HANDLE { &STDERR_APPEND } else { &STDOUT_APPEND };
     if flag.load(Ordering::Relaxed) {
