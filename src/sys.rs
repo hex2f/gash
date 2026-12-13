@@ -380,7 +380,16 @@ pub fn enable_vt_output() {
     }
 }
 
+/// Every Windows pid is a non-zero multiple of 4. OpenProcess ignores the low two bits, so
+/// any other pid would open the process 1 to 3 below it.
+fn windows_pid(pid: u32) -> bool {
+    pid != 0 && pid % 4 == 0
+}
+
 pub fn kill_pid(pid: u32, code: u32) -> bool {
+    if !windows_pid(pid) {
+        return false;
+    }
     unsafe {
         let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
         if h.is_null() {
@@ -398,6 +407,9 @@ pub fn process_running(h: HANDLE) -> bool {
 }
 
 pub fn pid_alive(pid: u32) -> bool {
+    if !windows_pid(pid) {
+        return false;
+    }
     unsafe {
         let h = OpenProcess(SYNCHRONIZE, 0, pid);
         if h.is_null() {
@@ -530,6 +542,18 @@ impl Drop for ConsoleCp {
         unsafe {
             SetConsoleOutputCP(self.out);
             SetConsoleCP(self.inp);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn pid_alive_takes_only_windows_pids() {
+        let me = std::process::id();
+        assert!(super::pid_alive(me));
+        for d in 1..=3 {
+            assert!(!super::pid_alive(me + d), "pid {} opened", me + d);
         }
     }
 }

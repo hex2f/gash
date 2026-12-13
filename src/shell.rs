@@ -297,9 +297,10 @@ pub struct Resolved {
 
 static FAKE_PID: AtomicU32 = AtomicU32::new(0);
 
+/// A pid for a shell without its own process. It is never a multiple of 4, which every Windows pid is.
 pub fn fake_pid() -> u32 {
     let base = std::process::id().wrapping_mul(7) % 30000 + 30000;
-    base + FAKE_PID.fetch_add(1, Ordering::SeqCst) % 30000
+    (base + FAKE_PID.fetch_add(1, Ordering::SeqCst) % 30000) * 4 + 1
 }
 
 pub struct Shell {
@@ -1220,6 +1221,17 @@ impl crate::arith::ArithEnv for Shell {
         match sub {
             None => self.set_var(name, &v.to_string(), false),
             Some(s) => self.set_elem(name, s, &v.to_string(), false),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn fake_pid_is_never_a_windows_pid() {
+        for _ in 0..1000 {
+            let p = super::fake_pid();
+            assert_ne!(p % 4, 0, "fake pid {p}");
         }
     }
 }
